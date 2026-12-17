@@ -11,16 +11,23 @@ input,select{width:100%;box-sizing:border-box;padding:9px;border-radius:8px;bord
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 button{margin-top:18px;width:100%;padding:12px;border:0;border-radius:8px;background:#7c5cff;color:#fff;font-size:15px;cursor:pointer}
 button:disabled{opacity:.5}pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:380px;overflow:auto}
-.err{color:#ff7b7b}.ok{color:#6ee7a0}small{color:#6b7482}
+.files{list-style:none;margin:8px 0 0;padding:0;font-size:13px}
+.files li{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid #2a2f3a;border-radius:8px;margin-top:6px;word-break:break-all}
+.files a{cursor:pointer;color:#9aa4b2}.files a:hover{color:#ff7b7b}
+details{margin-top:8px}summary{cursor:pointer;font-size:13px}
+.err{color:#ff7b7b}.ok{color:#6ee7a0}.warn{color:#f5c26b}small{color:#6b7482}
+.links{margin:6px 0;font-size:13px}.links a{color:#a999ff;margin-right:12px}
+.chk{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;color:#9aa4b2}.chk input{width:auto}.chk[hidden]{display:none}
 </style></head><body><main>
 <h1>市场链路 · 数据上传</h1>
 <form id="f" class="card">
- <label>关键词文件 (.txt / .csv / .xlsx)</label>
- <div class="drop" id="d1"><span id="n1">拖拽文件到这里，或 <b>点击选择</b></span>
- <input type="file" id="kw" accept=".txt,.csv,.xlsx" hidden></div>
- <label>定义表 definition（可选，.txt / .csv / .xlsx）</label>
+ <label>关键词文件 (.txt / .csv / .xlsx，可多选批量上传)</label>
+ <div class="drop" id="d1"><span id="n1">拖拽一个或多个文件到这里，或 <b>点击选择</b></span>
+ <input type="file" id="kw" accept=".txt,.csv,.xlsx" multiple hidden></div>
+ <ul id="list" class="files"></ul>
+ <label>定义表 definition（可选，.xlsx 工作簿）</label>
  <div class="drop" id="d2"><span id="n2">可不传：用下方 market + seed 生成</span>
- <input type="file" id="df" accept=".txt,.csv,.xlsx" hidden></div>
+ <input type="file" id="df" accept=".xlsx" hidden></div>
  <div class="row"><div><label>run_id</label><input name="run_id" required></div>
  <div><label>period</label><input name="period" placeholder="2026-12" required></div>
  <div><label>country</label><input name="country" required></div>
@@ -29,26 +36,60 @@ button:disabled{opacity:.5}pre{white-space:pre-wrap;word-break:break-all;font-si
  <div><label>seed</label><input name="seed"></div></div>
  <label>运行方式</label>
  <select name="mode"><option value="run">五步接力 /run</option><option value="run_chain">Connector 一口气 /run_chain</option></select>
+ <label class="chk" id="shardrow" hidden><input type="checkbox" name="allow_shard" value="true">
+  allow_shard：这些文件确实是不同市场（同期同国家同平台、关键词重叠 &gt;10% 时默认会被分页守卫拦下）</label>
  <button id="go">开始运行</button>
 </form>
 <div class="card"><b>结果</b><pre id="out"><small>尚未运行</small></pre></div>
 </main><script>
 const OK=/\.(txt|csv|xlsx)$/i;
-function wire(dz,inp,lab,def){dz.onclick=()=>inp.click();
+const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const kb=f=>Math.round(f.size/1024)+' KB';
+let kws=[],busy=false;
+// 多个文件时每个文件单独跑一次，run_id 自动加 -01 / -02 … 后缀
+const rid=i=>{const b=f.run_id.value.trim();return kws.length>1?(b||'run_id')+'-'+String(i+1).padStart(2,'0'):b};
+function draw(){list.innerHTML=kws.map((x,i)=>'<li><span>'+esc(x.name)+' <small>('+kb(x)+')'+
+  (kws.length>1?' → run_id: '+esc(rid(i)):'')+'</small></span><a data-i="'+i+'" title="移除">✕</a></li>').join('');
+ n1.innerHTML=kws.length?'已选 '+kws.length+' 个文件，可继续拖拽或 <b>点击添加</b>':'拖拽一个或多个文件到这里，或 <b>点击选择</b>';
+ go.textContent=kws.length>1?'开始批量运行（'+kws.length+' 个文件）':'开始运行'}
+function add(fl){if(busy)return;let bad=[];
+ for(const x of fl){if(!OK.test(x.name)){bad.push(x.name);continue}
+  if(!kws.some(k=>k.name===x.name&&k.size===x.size&&k.lastModified===x.lastModified))kws.push(x)}
+ draw();if(bad.length)n1.innerHTML='<span class=err>已跳过（仅支持 txt / csv / xlsx）：'+esc(bad.join('、'))+'</span>'}
+function zone(dz,inp,drop){dz.onclick=()=>inp.click();
  dz.ondragover=e=>{e.preventDefault();dz.classList.add('over')};
  dz.ondragleave=()=>dz.classList.remove('over');
- dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');set(e.dataTransfer.files[0])};
- inp.onchange=()=>set(inp.files[0]);
- function set(f){if(!f)return;if(!OK.test(f.name)){lab.innerHTML='<span class=err>仅支持 txt / csv / xlsx</span>';inp.value='';return}
-  const dt=new DataTransfer();dt.items.add(f);inp.files=dt.files;lab.textContent=f.name+' ('+Math.round(f.size/1024)+' KB)'}}
-wire(d1,kw,n1);wire(d2,df,n2);
+ dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');drop(e.dataTransfer.files)}}
+zone(d1,kw,add);kw.onchange=()=>{add(kw.files);kw.value=''};
+list.onclick=e=>{const i=e.target.dataset.i;if(i===undefined||busy)return;kws.splice(+i,1);draw()};
+f.run_id.oninput=draw;
+f.mode.onchange=()=>{shardrow.hidden=f.mode.value!=='run_chain'};f.mode.onchange();
+const NAMES={cleanse:'1 清洗',filter:'2 筛选',analyze:'3 分析',aggregate:'4 汇总',report:'5 报告'};
+const safe=u=>typeof u==='string'&&/^\/runs\/[\w.\-\/]+$/.test(u);
+function links(o){let h='';if(!o||typeof o!=='object')return h;
+ if(safe(o.final_zip))h+='<a href="'+o.final_zip+'" download>⬇ 下载全部产物 (zip)</a>';
+ if(safe(o.summary))h+='<a href="'+o.summary+'" target="_blank">运行摘要</a>';
+ for(const k in (o.summaries||{}))if(safe(o.summaries[k]))h+='<a href="'+o.summaries[k]+'" target="_blank">'+(NAMES[k]||esc(k))+' 摘要</a>';
+ return h?'<div class="links">'+h+'</div>':''}
+function setDef(x){if(!x)return;if(!/\.xlsx$/i.test(x.name)){n2.innerHTML='<span class=err>定义表仅支持 .xlsx 工作簿</span>';df.value='';return}
+ const dt=new DataTransfer();dt.items.add(x);df.files=dt.files;n2.textContent=x.name+' ('+kb(x)+')'}
+zone(d2,df,fl=>setDef(fl[0]));df.onchange=()=>setDef(df.files[0]);
 f.onsubmit=async e=>{e.preventDefault();
- if(!kw.files[0]){out.innerHTML='<span class=err>请先选择关键词文件</span>';return}
- const fd=new FormData(f);const mode=fd.get('mode');fd.delete('mode');
- fd.set('keywords',kw.files[0]);if(df.files[0])fd.set('definition',df.files[0]);
- go.disabled=true;out.textContent='运行中…（可能需要几分钟）';
- try{const r=await fetch('/'+mode,{method:'POST',body:fd});const t=await r.text();
-  let j;try{j=JSON.stringify(JSON.parse(t),null,2)}catch{j=t}
-  out.innerHTML='<span class='+(r.ok?'ok':'err')+'>HTTP '+r.status+'</span>\n'+j.replace(/</g,'&lt;')}
- catch(x){out.innerHTML='<span class=err>'+x+'</span>'}go.disabled=false};
+ if(!kws.length){out.innerHTML='<span class=err>请先选择关键词文件</span>';return}
+ const mode=f.mode.value,jobs=kws.map((x,i)=>({file:x,run_id:rid(i),state:'等待中',cls:'',body:'',links:''}));
+ const show=()=>{out.innerHTML=jobs.map(j=>'<details'+(jobs.length===1&&j.body?' open':'')+'><summary>'+esc(j.file.name)+
+  ' <small>run_id: '+esc(j.run_id)+'</small> — <span class="'+j.cls+'">'+esc(j.state)+'</span></summary>'+j.links+esc(j.body)+'</details>').join('')};
+ busy=true;go.disabled=true;show();
+ for(const j of jobs){j.state='运行中…（可能需要几分钟）';show();
+  const fd=new FormData(f);fd.delete('mode');fd.set('run_id',j.run_id);if(mode!=='run_chain')fd.delete('allow_shard');
+  fd.set('keywords',j.file);if(df.files[0])fd.set('definition',df.files[0]);
+  try{const r=await fetch('/'+mode,{method:'POST',body:fd});const t=await r.text();
+   let o=null;try{o=JSON.parse(t);j.body=JSON.stringify(o,null,2)}catch{j.body=t}
+   j.links=links(o);
+   if(!r.ok){j.cls='err';j.state='失败 · HTTP '+r.status+(o&&(o.verdict||typeof o.detail==='string')?' · '+String(o.verdict||o.detail).slice(0,160):'')}
+   else if(o&&o.check&&!o.check.passed){j.cls='warn';j.state='已跑完 · 报告待填写/签名后才可交付'}
+   else{j.cls='ok';j.state='完成'}}
+  catch(x){j.state='请求失败';j.cls='err';j.body=String(x)}
+  show()}
+ busy=false;go.disabled=false};
 </script></body></html>
