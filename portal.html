@@ -17,19 +17,22 @@ button:disabled{opacity:.5}pre{white-space:pre-wrap;word-break:break-all;font-si
 details{margin-top:8px}summary{cursor:pointer;font-size:13px}
 .err{color:#ff7b7b}.ok{color:#6ee7a0}.warn{color:#f5c26b}small{color:#6b7482}
 .links{margin:6px 0;font-size:13px}.links a{color:#a999ff;margin-right:12px}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;margin-right:6px;border:1px solid #3a4150;color:#9aa4b2}
+.tag.kw{border-color:#7c5cff;color:#c9bdff}.tag.g{border-color:#2f7d5b;color:#6ee7a0}.tag.un{border-color:#8a6d2f;color:#f5c26b}
+.plan{font-size:13px;color:#9aa4b2;margin-top:10px;line-height:1.6}.plan:empty{display:none}
 .chk{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;color:#9aa4b2}.chk input{width:auto}.chk[hidden]{display:none}
 </style></head><body><main>
 <h1>市场链路 · 数据上传</h1>
 <form id="f" class="card">
- <label>关键词文件 (.txt / .csv / .xlsx，可多选批量上传)</label>
+ <label>数据文件 (.txt / .csv / .xlsx)：关键词导出和 Google Trends 导出一起拖进来，自动归类</label>
  <div class="drop" id="d1"><span id="n1">拖拽一个或多个文件到这里，或 <b>点击选择</b></span>
  <input type="file" id="kw" accept=".txt,.csv,.xlsx" multiple hidden></div>
- <ul id="list" class="files"></ul>
+ <ul id="list" class="files"></ul><div id="plan" class="plan"></div>
  <label>定义表 definition（可选，.xlsx 工作簿）</label>
  <div class="drop" id="d2"><span id="n2">可不传：用下方 market + seed 生成</span>
  <input type="file" id="df" accept=".xlsx" hidden></div>
  <div class="row"><div><label>run_id</label><input name="run_id" required></div>
- <div><label>period</label><input name="period" placeholder="2026-12" required></div>
+ <div><label>period</label><input name="period" placeholder="2026-12（文件名带 YYYYMM 时可不填）"></div>
  <div><label>country</label><input name="country" required></div>
  <div><label>platform</label><input name="platform" required></div>
  <div><label>market</label><input name="market"></div>
@@ -45,16 +48,41 @@ details{margin-top:8px}summary{cursor:pointer;font-size:13px}
 const OK=/\.(txt|csv|xlsx)$/i;
 const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const kb=f=>Math.round(f.size/1024)+' KB';
-let kws=[],busy=false;
-// 多个文件时每个文件单独跑一次，run_id 自动加 -01 / -02 … 后缀
-const rid=i=>{const b=f.run_id.value.trim();return kws.length>1?(b||'run_id')+'-'+String(i+1).padStart(2,'0'):b};
-function draw(){list.innerHTML=kws.map((x,i)=>'<li><span>'+esc(x.name)+' <small>('+kb(x)+')'+
-  (kws.length>1?' → run_id: '+esc(rid(i)):'')+'</small></span><a data-i="'+i+'" title="移除">✕</a></li>').join('');
+let kws=[],busy=false;   // kws: [{file, info, pending}]，info 来自 /inspect
+const isG=x=>x.info&&x.info.kind==='google';
+const runs=()=>kws.filter(x=>!isG(x)), goog=()=>kws.filter(isG);
+// period 容错：2026_12 / 2026/12 / 202612 都按 2026-12；写不对返回 null
+const normP=v=>{v=(v||'').trim();if(!v)return '';const m=v.match(/^(20\d{2})\s*[-_\/.年 ]?\s*(0?[1-9]|1[0-2])\s*月?$/);
+ return m?m[1]+'-'+String(+m[2]).padStart(2,'0'):null};
+// 文件名里带 YYYYMM 的关键词导出以文件名为准（清洗引擎遇到与文件名冲突的 period 会停）
+const periodOf=x=>(x.info&&x.info.period_from_name)||normP(f.period.value);
+// 每个关键词文件单独跑一次；多个时 run_id 自动加 -01 / -02 … 后缀（Google 文件不占号）
+const rid=i=>{const b=f.run_id.value.trim();return runs().length>1?(b||'run_id')+'-'+String(i+1).padStart(2,'0'):b};
+function tag(x){if(x.pending)return '<span class="tag">识别中…</span>';const o=x.info;
+ if(!o)return '<span class="tag un">未识别 · 按关键词文件处理</span>';
+ if(o.kind==='google')return '<span class="tag g">Google 趋势 · '+esc(o.label||'')+(o.term?' · '+esc(o.term):'')+(o.rank?' · '+esc(o.rank):'')+'</span>';
+ if(o.kind==='keywords')return '<span class="tag kw">关键词导出</span>';
+ return '<span class="tag un">未识别 · 按关键词文件处理</span>'}
+function draw(){const R=runs(),G=goog(),fp=normP(f.period.value);
+ list.innerHTML=kws.map((x,i)=>{let extra='';
+  if(!isG(x)&&!x.pending){const p=periodOf(x),fromName=x.info&&x.info.period_from_name;
+   extra=' → run_id: '+esc(rid(R.indexOf(x)))+' · period: '+(p?esc(p)+(fromName?'（来自文件名'+(fp&&fp!==fromName?'，覆盖表单的 '+esc(fp):'')+'）':''):'<span class=err>待填</span>')}
+  return '<li><span>'+tag(x)+esc(x.file.name)+' <small>('+kb(x.file)+')'+extra+'</small></span><a data-i="'+i+'" title="移除">✕</a></li>'}).join('');
  n1.innerHTML=kws.length?'已选 '+kws.length+' 个文件，可继续拖拽或 <b>点击添加</b>':'拖拽一个或多个文件到这里，或 <b>点击选择</b>';
- go.textContent=kws.length>1?'开始批量运行（'+kws.length+' 个文件）':'开始运行'}
+ let p='';
+ if(kws.length&&!kws.some(x=>x.pending)){
+  if(G.length){const ts=G.filter(x=>x.info.table==='time_series'||x.info.table==='workbook').length;
+   p+=R.length?'Google 趋势文件 '+G.length+' 个：不单独运行，随'+(R.length>1?'每个':'')+'关键词文件一起进清洗（'+ts+' 次拉取）。':'';
+   if(!ts)p+='<br><span class=warn>没有 time_series 文件：单独的地区 / 相关表清洗引擎用不上，会被忽略。</span>'}
+  if(!R.length)p+='<span class=err>这批文件里没有关键词导出：Google 趋势文件要和关键词导出一起跑。</span>'}
+ plan.innerHTML=p;
+ go.textContent=R.length>1?'开始批量运行（'+R.length+' 个关键词文件'+(G.length?' + '+G.length+' 个 Google 文件':'')+'）':'开始运行'}
+async function look(x){try{const fd=new FormData();fd.set('file',x.file);const r=await fetch('/inspect',{method:'POST',body:fd});
+  x.info=r.ok?await r.json():null}catch{x.info=null}x.pending=false;draw()}
 function add(fl){if(busy)return;let bad=[];
  for(const x of fl){if(!OK.test(x.name)){bad.push(x.name);continue}
-  if(!kws.some(k=>k.name===x.name&&k.size===x.size&&k.lastModified===x.lastModified))kws.push(x)}
+  if(!kws.some(k=>k.file.name===x.name&&k.file.size===x.size&&k.file.lastModified===x.lastModified)){
+   const it={file:x,info:null,pending:true};kws.push(it);it.job=look(it)}}
  draw();if(bad.length)n1.innerHTML='<span class=err>已跳过（仅支持 txt / csv / xlsx）：'+esc(bad.join('、'))+'</span>'}
 function zone(dz,inp,drop){dz.onclick=()=>inp.click();
  dz.ondragover=e=>{e.preventDefault();dz.classList.add('over')};
@@ -62,7 +90,7 @@ function zone(dz,inp,drop){dz.onclick=()=>inp.click();
  dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');drop(e.dataTransfer.files)}}
 zone(d1,kw,add);kw.onchange=()=>{add(kw.files);kw.value=''};
 list.onclick=e=>{const i=e.target.dataset.i;if(i===undefined||busy)return;kws.splice(+i,1);draw()};
-f.run_id.oninput=draw;
+f.run_id.oninput=draw;f.period.oninput=draw;
 f.mode.onchange=()=>{shardrow.hidden=f.mode.value!=='run_chain'};f.mode.onchange();
 const NAMES={cleanse:'1 清洗',filter:'2 筛选',analyze:'3 分析',aggregate:'4 汇总',report:'5 报告'};
 const safe=u=>typeof u==='string'&&/^\/runs\/[\w.\-\/]+$/.test(u);
@@ -75,20 +103,27 @@ function setDef(x){if(!x)return;if(!/\.xlsx$/i.test(x.name)){n2.innerHTML='<span
  const dt=new DataTransfer();dt.items.add(x);df.files=dt.files;n2.textContent=x.name+' ('+kb(x)+')'}
 zone(d2,df,fl=>setDef(fl[0]));df.onchange=()=>setDef(df.files[0]);
 f.onsubmit=async e=>{e.preventDefault();
- if(!kws.length){out.innerHTML='<span class=err>请先选择关键词文件</span>';return}
- const mode=f.mode.value,jobs=kws.map((x,i)=>({file:x,run_id:rid(i),state:'等待中',cls:'',body:'',links:''}));
+ if(!kws.length){out.innerHTML='<span class=err>请先选择文件</span>';return}
+ go.disabled=true;await Promise.all(kws.map(x=>x.job));go.disabled=false;
+ const R=runs(),G=goog();
+ if(!R.length){out.innerHTML='<span class=err>这批文件里没有关键词导出：Google 趋势文件要和关键词导出一起跑</span>';return}
+ if(normP(f.period.value)===null){out.innerHTML='<span class=err>period 要写成 YYYY-MM（如 2026-12）</span>';return}
+ const noP=R.filter(x=>!periodOf(x));
+ if(noP.length){out.innerHTML='<span class=err>请填写 period：这些文件名里没有月份 — '+esc(noP.map(x=>x.file.name).join('、'))+'</span>';return}
+ const mode=f.mode.value,jobs=R.map((x,i)=>({file:x.file,period:periodOf(x),run_id:rid(i),state:'等待中',cls:'',body:'',links:''}));
  const show=()=>{out.innerHTML=jobs.map(j=>'<details'+(jobs.length===1&&j.body?' open':'')+'><summary>'+esc(j.file.name)+
-  ' <small>run_id: '+esc(j.run_id)+'</small> — <span class="'+j.cls+'">'+esc(j.state)+'</span></summary>'+j.links+esc(j.body)+'</details>').join('')};
+  ' <small>run_id: '+esc(j.run_id)+' · period: '+esc(j.period)+(G.length?' · + '+G.length+' 个 Google 文件':'')+'</small> — <span class="'+j.cls+'">'+esc(j.state)+'</span></summary>'+j.links+esc(j.body)+'</details>').join('')};
  busy=true;go.disabled=true;show();
  for(const j of jobs){j.state='运行中…（可能需要几分钟）';show();
   const fd=new FormData(f);fd.delete('mode');fd.set('run_id',j.run_id);if(mode!=='run_chain')fd.delete('allow_shard');
-  fd.set('keywords',j.file);if(df.files[0])fd.set('definition',df.files[0]);
+  fd.set('keywords',j.file);fd.set('period',j.period);for(const g of G)fd.append('trends',g.file);if(df.files[0])fd.set('definition',df.files[0]);
   try{const r=await fetch('/'+mode,{method:'POST',body:fd});const t=await r.text();
    let o=null;try{o=JSON.parse(t);j.body=JSON.stringify(o,null,2)}catch{j.body=t}
    j.links=links(o);
    if(!r.ok){j.cls='err';j.state='失败 · HTTP '+r.status+(o&&(o.verdict||typeof o.detail==='string')?' · '+String(o.verdict||o.detail).slice(0,160):'')}
    else if(o&&o.check&&!o.check.passed){j.cls='warn';j.state='已跑完 · 报告待填写/签名后才可交付'}
-   else{j.cls='ok';j.state='完成'}}
+   else{j.cls='ok';j.state='完成'}
+   if(o&&o.google&&o.google.warning){j.cls=j.cls==='ok'?'warn':j.cls;j.state+=' · Google 数据未进入本次运行'}}
   catch(x){j.state='请求失败';j.cls='err';j.body=String(x)}
   show()}
  busy=false;go.disabled=false};
