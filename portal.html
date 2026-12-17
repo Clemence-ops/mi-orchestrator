@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Market Intelligence · Upload</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f1115;color:#e6e6e6;margin:0;display:flex;justify-content:center;padding:32px}
+main{width:100%;max-width:680px}h1{font-size:22px}
+.card{background:#181b22;border:1px solid #2a2f3a;border-radius:12px;padding:20px;margin-bottom:16px}
+label{display:block;font-size:13px;color:#9aa4b2;margin:12px 0 4px}
+input,select{width:100%;box-sizing:border-box;padding:9px;border-radius:8px;border:1px solid #2a2f3a;background:#0f1115;color:#e6e6e6}
+.drop{border:2px dashed #3a4150;border-radius:12px;padding:28px;text-align:center;cursor:pointer;color:#9aa4b2}
+.drop.over{border-color:#7c5cff;background:#1b1830}.drop b{color:#e6e6e6}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{margin-top:18px;width:100%;padding:12px;border:0;border-radius:8px;background:#7c5cff;color:#fff;font-size:15px;cursor:pointer}
+button:disabled{opacity:.5}pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:380px;overflow:auto}
+.err{color:#ff7b7b}.ok{color:#6ee7a0}small{color:#6b7482}
+</style></head><body><main>
+<h1>市场链路 · 数据上传</h1>
+<form id="f" class="card">
+ <label>关键词文件 (.txt / .csv / .xlsx)</label>
+ <div class="drop" id="d1"><span id="n1">拖拽文件到这里，或 <b>点击选择</b></span>
+ <input type="file" id="kw" accept=".txt,.csv,.xlsx" hidden></div>
+ <label>定义表 definition（可选，.txt / .csv / .xlsx）</label>
+ <div class="drop" id="d2"><span id="n2">可不传：用下方 market + seed 生成</span>
+ <input type="file" id="df" accept=".txt,.csv,.xlsx" hidden></div>
+ <div class="row"><div><label>run_id</label><input name="run_id" required></div>
+ <div><label>period</label><input name="period" placeholder="2026-12" required></div>
+ <div><label>country</label><input name="country" required></div>
+ <div><label>platform</label><input name="platform" required></div>
+ <div><label>market</label><input name="market"></div>
+ <div><label>seed</label><input name="seed"></div></div>
+ <label>运行方式</label>
+ <select name="mode"><option value="run">五步接力 /run</option><option value="run_chain">Connector 一口气 /run_chain</option></select>
+ <button id="go">开始运行</button>
+</form>
+<div class="card"><b>结果</b><pre id="out"><small>尚未运行</small></pre></div>
+</main><script>
+const OK=/\.(txt|csv|xlsx)$/i;
+function wire(dz,inp,lab,def){dz.onclick=()=>inp.click();
+ dz.ondragover=e=>{e.preventDefault();dz.classList.add('over')};
+ dz.ondragleave=()=>dz.classList.remove('over');
+ dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');set(e.dataTransfer.files[0])};
+ inp.onchange=()=>set(inp.files[0]);
+ function set(f){if(!f)return;if(!OK.test(f.name)){lab.innerHTML='<span class=err>仅支持 txt / csv / xlsx</span>';inp.value='';return}
+  const dt=new DataTransfer();dt.items.add(f);inp.files=dt.files;lab.textContent=f.name+' ('+Math.round(f.size/1024)+' KB)'}}
+wire(d1,kw,n1);wire(d2,df,n2);
+f.onsubmit=async e=>{e.preventDefault();
+ if(!kw.files[0]){out.innerHTML='<span class=err>请先选择关键词文件</span>';return}
+ const fd=new FormData(f);const mode=fd.get('mode');fd.delete('mode');
+ fd.set('keywords',kw.files[0]);if(df.files[0])fd.set('definition',df.files[0]);
+ go.disabled=true;out.textContent='运行中…（可能需要几分钟）';
+ try{const r=await fetch('/'+mode,{method:'POST',body:fd});const t=await r.text();
+  let j;try{j=JSON.stringify(JSON.parse(t),null,2)}catch{j=t}
+  out.innerHTML='<span class='+(r.ok?'ok':'err')+'>HTTP '+r.status+'</span>\n'+j.replace(/</g,'&lt;')}
+ catch(x){out.innerHTML='<span class=err>'+x+'</span>'}go.disabled=false};
+</script></body></html>
